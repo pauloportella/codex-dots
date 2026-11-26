@@ -60,6 +60,7 @@ class Dependency:
 class VersionInfo:
     version: str
     published_at: datetime | None
+    yanked: bool = False
 
 
 @dataclass(frozen=True)
@@ -312,13 +313,14 @@ class RegistryResolver:
         versions = []
 
         for item in data.get("versions", []):
-            if not isinstance(item, dict) or item.get("yanked"):
+            if not isinstance(item, dict):
                 continue
             version = str(item.get("num", ""))
             published_at = parse_datetime(item.get("created_at"))
-            info = VersionInfo(version=version, published_at=published_at)
+            yanked = bool(item.get("yanked"))
+            info = VersionInfo(version=version, published_at=published_at, yanked=yanked)
             all_versions.append(info)
-            if published_at and published_at <= cutoff and is_stable_version(version):
+            if not yanked and published_at and published_at <= cutoff and is_stable_version(version):
                 versions.append(info)
 
         requested = find_requested(all_versions, dependency.version)
@@ -763,6 +765,18 @@ def evaluate_dependencies(
                 DependencyIssue(
                     dependency=dependency,
                     reason=f"known vulnerabilities affect requested version: {sample}{extra}",
+                    requested=requested,
+                    newest_allowed=newest_allowed,
+                    vulnerabilities=vulnerabilities,
+                )
+            )
+            continue
+
+        if requested and requested.yanked:
+            issues.append(
+                DependencyIssue(
+                    dependency=dependency,
+                    reason="requested version is yanked",
                     requested=requested,
                     newest_allowed=newest_allowed,
                     vulnerabilities=vulnerabilities,

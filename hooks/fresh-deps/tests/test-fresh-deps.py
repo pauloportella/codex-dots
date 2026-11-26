@@ -535,6 +535,29 @@ coverage = { version = "^7.6.1", optional = true }
             )
         self.assertEqual(issues, [])
 
+    def test_blocks_yanked_cargo_version(self):
+        now = datetime(2026, 4, 27, tzinfo=UTC)
+        deps = dependency_checker.extract_dependencies("Cargo.toml", '[dependencies]\nserde = "1.1.0"\n')
+        payload = {
+            "versions": [
+                {"num": "1.1.0", "yanked": True, "created_at": (now - timedelta(days=20)).isoformat()},
+                {"num": "1.0.0", "yanked": False, "created_at": (now - timedelta(days=30)).isoformat()},
+            ]
+        }
+        with mock.patch.object(dependency_checker, "read_json_url", return_value=payload):
+            issues = dependency_checker.evaluate_dependencies(
+                deps,
+                dependency_checker.RegistryResolver(),
+                FakeVulnerabilityResolver(),
+                now=now,
+                min_age_days=7,
+            )
+
+        self.assertEqual(len(issues), 1)
+        self.assertIn("yanked", issues[0].reason)
+        self.assertTrue(issues[0].requested and issues[0].requested.yanked)
+        self.assertEqual(issues[0].newest_allowed.version if issues[0].newest_allowed else None, "1.0.0")
+
 
 if __name__ == "__main__":
     unittest.main()
