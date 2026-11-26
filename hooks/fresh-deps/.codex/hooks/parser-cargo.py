@@ -2,10 +2,13 @@ import re
 
 
 def extract_base_version(spec):
-    match = re.search(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+][A-Za-z0-9_.-]+)?", spec)
+    match = re.search(
+        r"(\d+)(?:\.(\d+))?(?:\.(\d+))?((?:-[A-Za-z0-9_.-]+)?(?:\+[A-Za-z0-9_.-]+)?)",
+        spec,
+    )
     if not match:
         return None
-    return f"{match.group(1)}.{match.group(2) or '0'}.{match.group(3) or '0'}"
+    return f"{match.group(1)}.{match.group(2) or '0'}.{match.group(3) or '0'}{match.group(4) or ''}"
 
 
 def extract_dependencies(file_path, content):

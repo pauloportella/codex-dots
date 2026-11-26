@@ -110,15 +110,43 @@ def parse_datetime(value: str | None) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
-def version_key(version: str) -> tuple[int, ...]:
-    parts = re.findall(r"\d+", version)
-    if not parts:
-        return (0,)
-    return tuple(int(part) for part in parts[:4])
+def version_key(version: str) -> tuple[int, tuple[int, ...], int, tuple[tuple[int, Any], ...]]:
+    text = version.strip()
+    if text.startswith(("v", "V")):
+        text = text[1:]
+    plus_index = text.find("+")
+    if plus_index != -1:
+        text = text[:plus_index]
+
+    epoch = 0
+    epoch_match = re.match(r"^(\d+)!", text)
+    if epoch_match:
+        epoch = int(epoch_match.group(1))
+        text = text[epoch_match.end() :]
+
+    core_match = re.match(r"^(\d+(?:\.\d+)*)(.*)$", text)
+    if not core_match:
+        return (0, (0,), 1, ())
+
+    release = [int(part) for part in core_match.group(1).split(".")]
+    while release and release[-1] == 0:
+        release.pop()
+
+    remainder = core_match.group(2)
+    if not remainder:
+        return (epoch, tuple(release), 1, ())
+
+    post_match = re.match(r"^[._-]?(?:post|rev|r)(\d*)$", remainder, re.IGNORECASE)
+    if post_match:
+        return (epoch, tuple(release), 2, ((0, int(post_match.group(1) or "0")),))
+
+    tokens = re.findall(r"\d+|[a-z]+", remainder.lower())
+    pre = tuple((0, int(tok)) if tok.isdigit() else (1, tok) for tok in tokens)
+    return (epoch, tuple(release), 0, pre)
 
 
 def is_stable_version(version: str) -> bool:
-    return re.match(r"^v?\d+\.\d+\.\d+(?:\+incompatible)?$", version) is not None
+    return re.match(r"^v?\d+\.\d+(?:\.\d+)*(?:\+incompatible)?$", version) is not None
 
 
 def is_newer(left: str, right: str) -> bool:
@@ -132,13 +160,17 @@ def extract_base_version(spec: str) -> str | None:
             cleaned = cleaned[len(prefix) :]
     if cleaned.startswith(("file:", "link:", "git:", "git+", "http://", "https://", "path:")):
         return None
-    match = re.search(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+][A-Za-z0-9_.-]+)?", cleaned)
+    match = re.search(
+        r"(\d+)(?:\.(\d+))?(?:\.(\d+))?((?:-[A-Za-z0-9_.-]+)?(?:\+[A-Za-z0-9_.-]+)?)",
+        cleaned,
+    )
     if not match:
         return None
     major = match.group(1)
     minor = match.group(2) or "0"
     patch = match.group(3) or "0"
-    return f"{major}.{minor}.{patch}"
+    suffix = match.group(4) or ""
+    return f"{major}.{minor}.{patch}{suffix}"
 
 
 def read_json_url(url: str) -> Any:
@@ -174,6 +206,17 @@ def encode_go_module_path(module_path: str) -> str:
     return urllib.parse.quote("".join(escaped), safe="/!")
 
 
+def find_requested(versions: list[VersionInfo], requested_version: str) -> VersionInfo | None:
+    for info in versions:
+        if info.version == requested_version:
+            return info
+    requested_key = version_key(requested_version)
+    for info in versions:
+        if version_key(info.version) == requested_key:
+            return info
+    return None
+
+
 class RegistryResolver:
     def resolve(self, dependency: Dependency, cutoff: datetime) -> RegistryResult:
         if dependency.manager == "npm":
@@ -190,19 +233,19 @@ class RegistryResolver:
         quoted = urllib.parse.quote(dependency.name, safe="")
         data = read_json_url(f"https://registry.npmjs.org/{quoted}")
         times = data.get("time", {})
+        all_versions = []
         versions = []
-        requested = None
 
         for version, published_raw in times.items():
             if version in {"created", "modified"}:
                 continue
             published_at = parse_datetime(published_raw)
             info = VersionInfo(version=version, published_at=published_at)
-            if version == dependency.version:
-                requested = info
+            all_versions.append(info)
             if published_at and published_at <= cutoff and is_stable_version(version):
                 versions.append(info)
 
+        requested = find_requested(all_versions, dependency.version)
         newest_allowed = max(versions, key=lambda item: version_key(item.version), default=None)
         return RegistryResult(requested=requested, newest_allowed=newest_allowed)
 
@@ -242,8 +285,8 @@ class RegistryResolver:
         quoted = urllib.parse.quote(dependency.name, safe="")
         data = read_json_url(f"https://pypi.org/pypi/{quoted}/json")
         releases = data.get("releases", {})
+        all_versions = []
         versions = []
-        requested = None
 
         for version, files in releases.items():
             published_values = [
@@ -254,19 +297,19 @@ class RegistryResolver:
             published_values = [value for value in published_values if value is not None]
             published_at = min(published_values) if published_values else None
             info = VersionInfo(version=version, published_at=published_at)
-            if version == dependency.version:
-                requested = info
+            all_versions.append(info)
             if published_at and published_at <= cutoff and is_stable_version(version):
                 versions.append(info)
 
+        requested = find_requested(all_versions, dependency.version)
         newest_allowed = max(versions, key=lambda item: version_key(item.version), default=None)
         return RegistryResult(requested=requested, newest_allowed=newest_allowed)
 
     def _resolve_cargo(self, dependency: Dependency, cutoff: datetime) -> RegistryResult:
         quoted = urllib.parse.quote(dependency.name, safe="")
         data = read_json_url(f"https://crates.io/api/v1/crates/{quoted}")
+        all_versions = []
         versions = []
-        requested = None
 
         for item in data.get("versions", []):
             if not isinstance(item, dict) or item.get("yanked"):
@@ -274,11 +317,11 @@ class RegistryResolver:
             version = str(item.get("num", ""))
             published_at = parse_datetime(item.get("created_at"))
             info = VersionInfo(version=version, published_at=published_at)
-            if version == dependency.version:
-                requested = info
+            all_versions.append(info)
             if published_at and published_at <= cutoff and is_stable_version(version):
                 versions.append(info)
 
+        requested = find_requested(all_versions, dependency.version)
         newest_allowed = max(versions, key=lambda item: version_key(item.version), default=None)
         return RegistryResult(requested=requested, newest_allowed=newest_allowed)
 

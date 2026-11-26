@@ -6,10 +6,13 @@ def extract_base_version(spec):
     cleaned = spec.strip().strip('"').strip("'")
     if cleaned.startswith(("file:", "link:", "git:", "git+", "http://", "https://", "workspace:")):
         return None
-    match = re.search(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+][A-Za-z0-9_.-]+)?", cleaned)
+    match = re.search(
+        r"(\d+)(?:\.(\d+))?(?:\.(\d+))?((?:-[A-Za-z0-9_.-]+)?(?:\+[A-Za-z0-9_.-]+)?)",
+        cleaned,
+    )
     if not match:
         return None
-    return f"{match.group(1)}.{match.group(2) or '0'}.{match.group(3) or '0'}"
+    return f"{match.group(1)}.{match.group(2) or '0'}.{match.group(3) or '0'}{match.group(4) or ''}"
 
 
 def extract_dependencies(file_path, content):

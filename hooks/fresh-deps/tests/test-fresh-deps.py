@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / ".codex" / "hooks" / "fresh-deps.py"
@@ -452,6 +453,87 @@ coverage = { version = "^7.6.1", optional = true }
         self.assertIn("no verified publish date", missing_issues[0].reason)
         self.assertEqual(len(undated_issues), 1)
         self.assertIn("no verified publish date", undated_issues[0].reason)
+
+    def test_preserves_prereleases_exact_pypi_versions_and_prerelease_ordering(self):
+        now = datetime(2026, 4, 27, tzinfo=UTC)
+        npm_deps = dependency_checker.extract_dependencies(
+            "package.json",
+            json.dumps({"dependencies": {"next": "15.0.0-canary.1", "shorthand": "^1.2"}}),
+        )
+        self.assertEqual(
+            [(dep.name, dep.version) for dep in npm_deps],
+            [("next", "15.0.0-canary.1"), ("shorthand", "1.2.0")],
+        )
+
+        cargo_deps = dependency_checker.extract_dependencies(
+            "Cargo.toml",
+            '[dependencies]\nfoo = "1.2.4-rc.1"\nbar = "1.0"\n',
+        )
+        self.assertEqual(
+            [(dep.name, dep.version) for dep in cargo_deps],
+            [("foo", "1.2.4-rc.1"), ("bar", "1.0.0")],
+        )
+
+        pypi_deps = dependency_checker.extract_dependencies(
+            "requirements.txt",
+            "pip==25.0\nquad==1.2.3.4\npre==2.0.0rc1\ndevpkg==2.0.0.dev1\n",
+        )
+        self.assertEqual(
+            [(dep.name, dep.version) for dep in pypi_deps],
+            [("pip", "25.0"), ("quad", "1.2.3.4"), ("pre", "2.0.0rc1"), ("devpkg", "2.0.0.dev1")],
+        )
+
+        self.assertTrue(dependency_checker.is_stable_version("25.0"))
+        self.assertTrue(dependency_checker.is_stable_version("1.2.3.4"))
+        self.assertFalse(dependency_checker.is_stable_version("15.0.0-canary.1"))
+        self.assertFalse(dependency_checker.is_stable_version("2.0.0rc1"))
+
+        self.assertTrue(dependency_checker.is_newer("1.2.4", "1.2.4-rc.1"))
+        self.assertFalse(dependency_checker.is_newer("1.2.4-rc.1", "1.2.4"))
+        self.assertTrue(dependency_checker.is_newer("1.2.4-rc.1", "1.2.3"))
+        self.assertTrue(dependency_checker.is_newer("2.0.0", "2.0.0rc1"))
+        self.assertTrue(dependency_checker.is_newer("25.1", "25.0"))
+
+        resolver = FakeResolver(
+            {
+                "pkg": {
+                    "1.2.4-rc.1": dependency_checker.VersionInfo("1.2.4-rc.1", now - timedelta(days=30)),
+                    "1.2.4": dependency_checker.VersionInfo("1.2.4", now - timedelta(days=14)),
+                },
+                "pip": {
+                    "25.0": dependency_checker.VersionInfo("25.0", now - timedelta(days=30)),
+                    "25.1": dependency_checker.VersionInfo("25.1", now - timedelta(days=1)),
+                },
+            }
+        )
+        rc_dep = dependency_checker.Dependency("npm", "package.json", "pkg", "1.2.4-rc.1", "1.2.4-rc.1", "dependencies")
+        rc_issues = dependency_checker.evaluate_dependencies([rc_dep], resolver, FakeVulnerabilityResolver(), now=now, min_age_days=7)
+        self.assertEqual(len(rc_issues), 1)
+        self.assertIn("1.2.4", rc_issues[0].reason)
+
+        pip_dep = dependency_checker.Dependency("pypi", "requirements.txt", "pip", "==25.0", "25.0", "requirements")
+        pip_issues = dependency_checker.evaluate_dependencies([pip_dep], resolver, FakeVulnerabilityResolver(), now=now, min_age_days=7)
+        self.assertEqual(pip_issues, [])
+
+    def test_matches_pypi_shorthand_against_three_part_registry_version(self):
+        now = datetime(2026, 4, 27, tzinfo=UTC)
+        deps = dependency_checker.extract_dependencies("requirements.txt", "requests>=2.31\n")
+        self.assertEqual([(dep.name, dep.version) for dep in deps], [("requests", "2.31")])
+
+        payload = {
+            "releases": {
+                "2.31.0": [{"upload_time_iso_8601": (now - timedelta(days=30)).isoformat()}],
+            }
+        }
+        with mock.patch.object(dependency_checker, "read_json_url", return_value=payload):
+            issues = dependency_checker.evaluate_dependencies(
+                deps,
+                dependency_checker.RegistryResolver(),
+                FakeVulnerabilityResolver(),
+                now=now,
+                min_age_days=7,
+            )
+        self.assertEqual(issues, [])
 
 
 if __name__ == "__main__":

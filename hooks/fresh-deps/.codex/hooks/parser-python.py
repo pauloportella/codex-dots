@@ -6,12 +6,16 @@ except ImportError:
     tomllib = None
 
 
+PYPI_VERSION_RE = re.compile(
+    r"(?:\d+!)?\d+(?:\.\d+)*(?:(?:[._-]?(?:a|alpha|b|beta|c|rc|pre|preview|post|rev|r|dev)\d*)|(?:-[A-Za-z0-9_.-]+))*(?:\+[A-Za-z0-9_.-]+)?",
+    re.IGNORECASE,
+)
+
+
 def extract_base_version(spec):
     cleaned = spec.strip().strip('"').strip("'")
-    match = re.search(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+][A-Za-z0-9_.-]+)?", cleaned)
-    if not match:
-        return None
-    return f"{match.group(1)}.{match.group(2) or '0'}.{match.group(3) or '0'}"
+    match = PYPI_VERSION_RE.search(cleaned)
+    return match.group(0) if match else None
 
 
 def dependency_record(file_path, name, spec, version, dep_type):
