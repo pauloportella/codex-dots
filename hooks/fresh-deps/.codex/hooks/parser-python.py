@@ -1,9 +1,14 @@
+from pathlib import Path
 import re
 
 try:
     import tomllib
 except ImportError:
     tomllib = None
+
+PYPI_REQUIREMENT_RE = re.compile(
+    r"^([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*([><=~!]+\s*[^\s;,]+(?:\s*,\s*[><=~!]+\s*[^\s;,]+)*)"
+)
 
 
 PYPI_VERSION_RE = re.compile(
@@ -30,15 +35,19 @@ def dependency_record(file_path, name, spec, version, dep_type):
 
 
 def parse_requirement(file_path, dep, dep_type):
-    if any(marker in dep for marker in ("http://", "https://", "git+", "file://", "@", "/", "\\")):
+    without_comment = dep.split("#", 1)[0].strip()
+    if not without_comment:
         return None
-    match = re.match(r"^([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*([><=~!]+[^;#\s]+)", dep.strip())
+    if any(marker in without_comment for marker in ("http://", "https://", "git+", "file://", "@", "/", "\\")):
+        return None
+    match = PYPI_REQUIREMENT_RE.match(without_comment)
     if not match:
         return None
-    version = extract_base_version(match.group(2))
+    spec = match.group(2).strip()
+    version = extract_base_version(spec)
     if not version:
         return None
-    return dependency_record(file_path, match.group(1), match.group(2), version, dep_type)
+    return dependency_record(file_path, match.group(1), spec, version, dep_type)
 
 
 def parse_named_spec(file_path, name, spec, dep_type):
@@ -158,10 +167,11 @@ def extract_inline(file_path, content):
 
 
 def extract_dependencies(file_path, content):
-    if file_path.endswith("requirements.txt"):
+    name = Path(file_path).name.lower()
+    if name == "requirements.txt":
         return extract_requirements(file_path, content)
-    if file_path.endswith("pyproject.toml"):
+    if name == "pyproject.toml":
         return extract_pyproject(file_path, content)
-    if file_path.endswith(".py"):
+    if name.endswith(".py"):
         return extract_inline(file_path, content)
     return []

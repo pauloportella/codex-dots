@@ -512,8 +512,8 @@ def reconstruct_patched_files(patch: str, cwd: Path, patch_already_applied: bool
 
 
 def is_dependency_file(path: str) -> bool:
-    name = Path(path).name
-    return name in {"package.json", "Cargo.toml", "requirements.txt", "pyproject.toml", "go.mod"} or path.endswith(".py")
+    name = Path(path).name.lower()
+    return name in {"package.json", "cargo.toml", "requirements.txt", "pyproject.toml", "go.mod"} or name.endswith(".py")
 
 
 def extract_npm_dependencies(file_path: str, content: str) -> list[Dependency]:
@@ -707,12 +707,12 @@ def advisory_dependencies_for_patched_files(patched_files: list[PatchedFile]) ->
 
 
 def parser_names_for_file(file_path: str) -> list[str]:
-    name = Path(file_path).name
+    name = Path(file_path).name.lower()
     if name == "package.json":
         return ["parser-npm.py"]
-    if name in {"requirements.txt", "pyproject.toml"} or file_path.endswith(".py"):
+    if name in {"requirements.txt", "pyproject.toml"} or name.endswith(".py"):
         return ["parser-python.py"]
-    if name == "Cargo.toml":
+    if name == "cargo.toml":
         return ["parser-cargo.py"]
     if name == "go.mod":
         return ["parser-go.py"]

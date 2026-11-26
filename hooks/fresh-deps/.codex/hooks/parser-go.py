@@ -9,8 +9,7 @@ def parse_require_line(file_path, line, dep_type):
     stripped = strip_comment(line)
     if not stripped:
         return None
-    if stripped.startswith("require "):
-        stripped = stripped.removeprefix("require ").strip()
+    stripped = re.sub(r"^require\s+", "", stripped).strip()
     parts = stripped.split()
     if len(parts) < 2:
         return None
@@ -33,7 +32,7 @@ def extract_dependencies(file_path, content):
 
     for line in content.splitlines():
         stripped = strip_comment(line)
-        if stripped == "require (":
+        if re.match(r"^require\s*\($", stripped):
             in_require_block = True
             continue
         if in_require_block and stripped == ")":
@@ -44,7 +43,7 @@ def extract_dependencies(file_path, content):
             if record:
                 dependencies.append(record)
             continue
-        if stripped.startswith("require "):
+        if re.match(r"^require\s+", stripped):
             record = parse_require_line(file_path, stripped, "require")
             if record:
                 dependencies.append(record)

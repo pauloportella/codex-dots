@@ -593,6 +593,91 @@ coverage = { version = "^7.6.1", optional = true }
                 ["fresh-lib"],
             )
 
+    def test_parser_edge_cases_aliases_comments_cargo_go_and_case_insensitive_names(self):
+        npm_deps = dependency_checker.extract_dependencies(
+            "PACKAGE.JSON",
+            json.dumps(
+                {
+                    "dependencies": {
+                        "my-lodash": "npm:lodash@^4.17.21",
+                        "my-scoped": "npm:@scope/pkg-2@15.0.0-canary.1",
+                        "no-version": "npm:@scope/pkg",
+                        "local-alias": "npm:real-pkg@file:../local",
+                    }
+                }
+            ),
+        )
+        self.assertEqual(
+            [(dep.name, dep.version) for dep in npm_deps],
+            [("lodash", "4.17.21"), ("@scope/pkg-2", "15.0.0-canary.1")],
+        )
+
+        py_deps = dependency_checker.extract_dependencies(
+            "REQUIREMENTS.TXT",
+            "\n".join(
+                [
+                    "requests == 2.32.3  # see https://example.com/issue/1",
+                    "urllib3 >= 2.2.0, < 3.0 # path/to/notes",
+                    "direct @ https://example.com/pkg.whl#sha256=abc",
+                ]
+            ),
+        )
+        self.assertEqual(
+            [(dep.name, dep.version) for dep in py_deps],
+            [("requests", "2.32.3"), ("urllib3", "2.2.0")],
+        )
+
+        cargo_content = """
+[dependencies] # inline comment
+xml = { version = "1.2.3", features = ["xpath"] }
+local = { path = "../local" }
+ws = { workspace = true }
+repo = { git = "https://example.com/repo.git", version = "1.0.0" }
+serde_alias = { package = "serde", version = "1.0.210" }
+
+[dependencies.tokio]
+version = "1.40.0"
+
+[dev-dependencies.my_insta]
+package = "insta"
+version = "1.40.1"
+
+[workspace.dependencies]
+anyhow = "1.0.89"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.155"
+"""
+        cargo_deps = dependency_checker.extract_dependencies("cargo.toml", cargo_content)
+        self.assertEqual(
+            [(dep.name, dep.version, dep.dep_type) for dep in cargo_deps],
+            [
+                ("xml", "1.2.3", "dependencies"),
+                ("serde", "1.0.210", "dependencies"),
+                ("tokio", "1.40.0", "dependencies"),
+                ("insta", "1.40.1", "dev-dependencies"),
+                ("anyhow", "1.0.89", "workspace.dependencies"),
+                ("libc", "0.2.155", "target.cfg(unix).dependencies"),
+            ],
+        )
+
+        go_deps = dependency_checker.extract_dependencies(
+            "GO.MOD",
+            "module example.com/app\n\nrequire(\n\tgithub.com/gin-gonic/gin v1.10.0\n)\n",
+        )
+        self.assertEqual(
+            [(dep.name, dep.version) for dep in go_deps],
+            [("github.com/gin-gonic/gin", "v1.10.0")],
+        )
+
+        self.assertTrue(dependency_checker.is_dependency_file("cargo.toml"))
+        self.assertTrue(dependency_checker.is_dependency_file("TOOL.PY"))
+        inline_deps = dependency_checker.extract_dependencies(
+            "TOOL.PY",
+            '# /// script\n# dependencies = ["requests == 2.32.3"]\n# ///\n',
+        )
+        self.assertEqual([(dep.name, dep.version) for dep in inline_deps], [("requests", "2.32.3")])
+
 
 if __name__ == "__main__":
     unittest.main()
