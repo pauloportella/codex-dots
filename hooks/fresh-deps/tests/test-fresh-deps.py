@@ -558,6 +558,41 @@ coverage = { version = "^7.6.1", optional = true }
         self.assertTrue(issues[0].requested and issues[0].requested.yanked)
         self.assertEqual(issues[0].newest_allowed.version if issues[0].newest_allowed else None, "1.0.0")
 
+    def test_update_move_reads_original_content_from_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "old").mkdir()
+            (cwd / "old" / "package.json").write_text(
+                '{\n  "dependencies": {\n    "express": "4.18.2",\n    "fresh-lib": "2.0.0"\n  }\n}\n',
+                encoding="utf-8",
+            )
+            patch = """*** Begin Patch
+*** Update File: old/package.json
+*** Move to: package.json
+@@
+     "express": "4.18.2",
+-    "fresh-lib": "2.0.0"
++    "fresh-lib": "2.0.0"
+*** End Patch
+"""
+            into_new = dependency_checker.reconstruct_patched_files(patch, cwd)
+            self.assertEqual(into_new[0].path, "package.json")
+            self.assertIsNone(into_new[0].original_content)
+            self.assertEqual(
+                [dep.name for dep in dependency_checker.changed_dependencies_for_patched_files(into_new)],
+                ["express", "fresh-lib"],
+            )
+
+            (cwd / "package.json").write_text(
+                '{\n  "dependencies": {\n    "express": "4.18.2"\n  }\n}\n',
+                encoding="utf-8",
+            )
+            into_existing = dependency_checker.reconstruct_patched_files(patch, cwd)
+            self.assertEqual(
+                [dep.name for dep in dependency_checker.changed_dependencies_for_patched_files(into_existing)],
+                ["fresh-lib"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -461,23 +461,38 @@ def reconstruct_patched_files(patch: str, cwd: Path, patch_already_applied: bool
         if line.startswith("*** Update File: "):
             path = line.removeprefix("*** Update File: ").strip()
             index += 1
+            move_to: str | None = None
             body: list[str] = []
             while index < len(lines) and not next_file_marker(lines[index]) and lines[index] != "*** End Patch":
-                if not lines[index].startswith("*** Move to: "):
+                if lines[index].startswith("*** Move to: "):
+                    move_to = lines[index].removeprefix("*** Move to: ").strip()
+                else:
                     body.append(lines[index])
                 index += 1
-            full_path = (cwd / path).resolve()
-            try:
-                disk_content = full_path.read_text(encoding="utf-8")
-            except FileNotFoundError as exc:
-                raise PatchApplyError(f"Cannot update missing file: {path}") from exc
+            target_path = move_to or path
             if patch_already_applied:
-                original = apply_update_patch(disk_content, reverse_patch_body(body))
-                content = disk_content
+                target_full = (cwd / target_path).resolve()
+                try:
+                    content = target_full.read_text(encoding="utf-8")
+                except FileNotFoundError as exc:
+                    raise PatchApplyError(f"Cannot update missing file: {target_path}") from exc
+                original = None if move_to else apply_update_patch(content, reverse_patch_body(body))
             else:
-                original = disk_content
-                content = apply_update_patch(original, body)
-            files.append(PatchedFile(path=path, content=content, original_content=original))
+                source_full = (cwd / path).resolve()
+                try:
+                    source_content = source_full.read_text(encoding="utf-8")
+                except FileNotFoundError as exc:
+                    raise PatchApplyError(f"Cannot update missing file: {path}") from exc
+                content = apply_update_patch(source_content, body) if body else source_content
+                if move_to:
+                    target_full = (cwd / target_path).resolve()
+                    try:
+                        original = target_full.read_text(encoding="utf-8")
+                    except FileNotFoundError:
+                        original = None
+                else:
+                    original = source_content
+            files.append(PatchedFile(path=target_path, content=content, original_content=original))
             continue
 
         if line.startswith("*** Delete File: "):
