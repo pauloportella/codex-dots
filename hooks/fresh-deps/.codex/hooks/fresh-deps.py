@@ -727,7 +727,19 @@ def evaluate_dependencies(
             )
             continue
 
-        if requested and requested.published_at and requested.published_at > cutoff:
+        if not (requested and requested.published_at):
+            issues.append(
+                DependencyIssue(
+                    dependency=dependency,
+                    reason="requested version has no verified publish date",
+                    requested=requested,
+                    newest_allowed=newest_allowed,
+                    vulnerabilities=vulnerabilities,
+                )
+            )
+            continue
+
+        if requested.published_at > cutoff:
             issues.append(
                 DependencyIssue(
                     dependency=dependency,

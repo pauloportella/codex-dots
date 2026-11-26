@@ -417,6 +417,42 @@ coverage = { version = "^7.6.1", optional = true }
         self.assertIn("known vulnerabilities", issues[0].reason)
         self.assertEqual(issues[0].vulnerabilities[0].vuln_id, "GHSA-test")
 
+    def test_blocks_requested_version_without_verified_publish_date(self):
+        now = datetime(2026, 4, 27, tzinfo=UTC)
+        missing_dep = dependency_checker.Dependency("npm", "package.json", "missing-ver", "9.9.9", "9.9.9", "dependencies")
+        undated_dep = dependency_checker.Dependency("npm", "package.json", "undated-ver", "2.0.0", "2.0.0", "dependencies")
+        resolver = FakeResolver(
+            {
+                "missing-ver": {
+                    "1.0.0": dependency_checker.VersionInfo("1.0.0", now - timedelta(days=30)),
+                },
+                "undated-ver": {
+                    "1.0.0": dependency_checker.VersionInfo("1.0.0", now - timedelta(days=30)),
+                    "2.0.0": dependency_checker.VersionInfo("2.0.0", None),
+                },
+            }
+        )
+
+        missing_issues = dependency_checker.evaluate_dependencies(
+            [missing_dep],
+            resolver,
+            FakeVulnerabilityResolver(),
+            now=now,
+            min_age_days=7,
+        )
+        undated_issues = dependency_checker.evaluate_dependencies(
+            [undated_dep],
+            resolver,
+            FakeVulnerabilityResolver(),
+            now=now,
+            min_age_days=7,
+        )
+
+        self.assertEqual(len(missing_issues), 1)
+        self.assertIn("no verified publish date", missing_issues[0].reason)
+        self.assertEqual(len(undated_issues), 1)
+        self.assertIn("no verified publish date", undated_issues[0].reason)
+
 
 if __name__ == "__main__":
     unittest.main()
